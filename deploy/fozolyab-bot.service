@@ -1,0 +1,15 @@
+[Unit]
+Description=Fozolyab Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fozolyab/bot
+EnvironmentFile=/opt/fozolyab/bot/.env
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

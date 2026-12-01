@@ -2,13 +2,17 @@
 set -euo pipefail
 
 #############################################
-# فضول‌یاب — نصب و راه‌اندازی خودکار روی سرور
+# فضول‌یاب — نصب کنار پروژه‌های دیگر روی یک سرور
+# سازگار با آسان‌کار (/opt/assankar + nginx site assankar)
 #############################################
 
 APP_NAME="fozolyab"
 REPO_URL="${REPO_URL:-https://github.com/miladgiotin074/fozolyab.git}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/fozolyab}"
-NODE_MAJOR="${NODE_MAJOR:-20}"
+NODE_MAJOR_MIN=18
+SERVICE_NAME="fozolyab-bot"
+NGINX_AVAILABLE="/etc/nginx/sites-available/${APP_NAME}"
+NGINX_ENABLED="/etc/nginx/sites-enabled/${APP_NAME}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -48,36 +52,112 @@ detect_os() {
   esac
 }
 
+detect_neighbors() {
+  echo
+  info "بررسی پروژه‌های موجود روی همین سرور..."
+
+  if [[ -d /opt/assankar ]] || [[ -f /etc/nginx/sites-available/assankar ]] || systemctl list-unit-files 2>/dev/null | grep -q '^assankar\.service'; then
+    ok "آسان‌کار پیدا شد — فضول‌یاب کنار آن و بدون دست‌کاری کانفیگش نصب می‌شود."
+    warn "برای فضول‌یاب باید یک دامنه/ساب‌دامین جدا استفاده کنی (مثلاً fozol.example.com)."
+  else
+    info "آسان‌کار پیدا نشد؛ نصب مستقل ادامه پیدا می‌کند."
+  fi
+
+  if [[ -d /etc/nginx/sites-enabled ]]; then
+    local sites
+    sites="$(ls -1 /etc/nginx/sites-enabled 2>/dev/null | tr '\n' ' ' || true)"
+    if [[ -n "${sites// /}" ]]; then
+      info "سایت‌های فعلی Nginx: ${sites}"
+    fi
+  fi
+}
+
+domain_already_used() {
+  local domain="$1"
+  local file
+  shopt -s nullglob
+  for file in /etc/nginx/sites-enabled/* /etc/nginx/sites-available/*; do
+    local base
+    base="$(basename "${file}")"
+    [[ "${base}" == "${APP_NAME}" ]] && continue
+    if grep -Eq "server_name[[:space:]].*[[:space:]]${domain}([[:space:;]]|$)" "${file}" \
+      || grep -Eq "server_name[[:space:]]+${domain}([[:space:;]]|$)" "${file}"; then
+      echo "${base}"
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+load_existing_env() {
+  if [[ -f "${INSTALL_DIR}/bot/.env" ]]; then
+    # shellcheck disable=SC1090
+    set -a
+    # shellcheck disable=SC1091
+    source "${INSTALL_DIR}/bot/.env"
+    set +a
+  fi
+}
+
 prompt_inputs() {
+  load_existing_env
+
   echo
   echo "========================================"
-  echo "   نصب خودکار ربات فضول‌یاب"
+  echo "   نصب فضول‌یاب (سازگار با چند پروژه)"
   echo "========================================"
   echo
-  warn "قبل از ادامه این‌ها را آماده داشته باش:"
-  echo "  1) دامنه (مثلاً app.example.com) که A record آن به IP همین سرور اشاره کند"
+  warn "قبل از ادامه:"
+  echo "  1) دامنه جدا برای فضول‌یاب (غیر از دامنه آسان‌کار)"
   echo "  2) توکن ربات از @BotFather"
-  echo "  3) ایمیل برای گواهی SSL (Let's Encrypt)"
+  echo "  3) ایمیل برای گواهی SSL"
   echo
 
   if [[ -z "${DOMAIN:-}" ]]; then
-    read -r -p "دامنه مینی‌اپ (بدون https): " DOMAIN
+    if [[ -n "${WEBAPP_URL:-}" ]]; then
+      DOMAIN="${WEBAPP_URL#https://}"
+      DOMAIN="${DOMAIN#http://}"
+      DOMAIN="${DOMAIN%%/*}"
+    fi
   fi
+
+  if [[ -z "${DOMAIN:-}" ]]; then
+    read -r -p "دامنه مینی‌اپ فضول‌یاب (بدون https): " DOMAIN
+  else
+    read -r -p "دامنه مینی‌اپ فضول‌یاب [${DOMAIN}]: " DOMAIN_INPUT
+    DOMAIN="${DOMAIN_INPUT:-$DOMAIN}"
+  fi
+
   DOMAIN="${DOMAIN,,}"
   DOMAIN="${DOMAIN#http://}"
   DOMAIN="${DOMAIN#https://}"
   DOMAIN="${DOMAIN%%/*}"
+  DOMAIN="${DOMAIN%%:*}"
 
   if [[ -z "${EMAIL:-}" ]]; then
     read -r -p "ایمیل برای SSL: " EMAIL
+  else
+    read -r -p "ایمیل برای SSL [${EMAIL}]: " EMAIL_INPUT
+    EMAIL="${EMAIL_INPUT:-$EMAIL}"
   fi
 
   if [[ -z "${BOT_TOKEN:-}" ]]; then
     read -r -p "توکن ربات (BOT_TOKEN): " BOT_TOKEN
+  else
+    read -r -p "توکن ربات موجود است. Enter برای حفظ / یا توکن جدید: " BOT_TOKEN_INPUT
+    BOT_TOKEN="${BOT_TOKEN_INPUT:-$BOT_TOKEN}"
   fi
 
   if [[ -z "${DOMAIN}" || -z "${EMAIL}" || -z "${BOT_TOKEN}" ]]; then
     err "دامنه، ایمیل و توکن ربات الزامی هستند."
+    exit 1
+  fi
+
+  local conflict
+  if conflict="$(domain_already_used "${DOMAIN}")"; then
+    err "دامنه «${DOMAIN}» الان در سایت Nginx «${conflict}» استفاده می‌شود."
+    err "برای اجرای کنار آسان‌کار/پروژه‌های دیگر، یک ساب‌دامین جدا بده."
     exit 1
   fi
 
@@ -87,7 +167,7 @@ prompt_inputs() {
 }
 
 install_system_packages() {
-  info "به‌روزرسانی پکیج‌ها و نصب وابستگی‌های سیستم..."
+  info "نصب/به‌روزرسانی وابستگی‌های سیستم (بدون دست‌زدن به سرویس‌های دیگر)..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
   apt-get install -y \
@@ -97,38 +177,37 @@ install_system_packages() {
     git \
     nginx \
     ufw \
+    rsync \
     python3 \
     python3-venv \
     certbot \
     python3-certbot-nginx
-  ok "پکیج‌های سیستم نصب شدند"
+  ok "پکیج‌های سیستم آماده است"
+}
+
+node_major_version() {
+  node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1
 }
 
 install_node() {
   if command -v node >/dev/null 2>&1; then
-    local current
-    current="$(node -v | sed 's/^v//')"
-    ok "Node.js از قبل نصب است: v${current}"
-  else
-    info "نصب Node.js ${NODE_MAJOR}..."
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash -
-    apt-get install -y nodejs
-    ok "Node.js نصب شد: $(node -v)"
+    local major
+    major="$(node_major_version || echo 0)"
+    if [[ "${major}" -ge "${NODE_MAJOR_MIN}" ]]; then
+      ok "از Node.js موجود استفاده می‌شود: $(node -v) (برای هم‌زیستی با پروژه‌های دیگر عوض نمی‌شود)"
+      return
+    fi
+    warn "Node.js فعلی قدیمی است ($(node -v)). نسخه ${NODE_MAJOR_MIN}+ لازم است."
   fi
+
+  info "نصب Node.js ${NODE_MAJOR_MIN}.x..."
+  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR_MIN}.x" | bash -
+  apt-get install -y nodejs
+  ok "Node.js نصب شد: $(node -v)"
 
   if ! command -v npm >/dev/null 2>&1; then
     err "npm پیدا نشد."
     exit 1
-  fi
-}
-
-install_pm2() {
-  if command -v pm2 >/dev/null 2>&1; then
-    ok "PM2 از قبل نصب است"
-  else
-    info "نصب PM2..."
-    npm install -g pm2
-    ok "PM2 نصب شد"
   fi
 }
 
@@ -140,11 +219,13 @@ fetch_project() {
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
   if [[ -f "${script_dir}/bot/index.js" && -f "${script_dir}/miniapp/package.json" ]]; then
-    info "اجرا از داخل ریپو — کپی به ${INSTALL_DIR}"
+    info "اجرا از داخل ریپو — همگام‌سازی به ${INSTALL_DIR}"
     mkdir -p "${INSTALL_DIR}"
     rsync -a --delete \
       --exclude '.git' \
       --exclude 'node_modules' \
+      --exclude 'miniapp/node_modules' \
+      --exclude 'bot/node_modules' \
       --exclude 'miniapp/dist' \
       --exclude 'bot/.env' \
       "${script_dir}/" "${INSTALL_DIR}/"
@@ -166,7 +247,7 @@ fetch_project() {
 
 install_app_deps() {
   info "نصب وابستگی‌های ربات و مینی‌اپ..."
-  npm install --prefix bot
+  npm install --prefix bot --omit=dev
   npm install --prefix miniapp
   ok "npm install انجام شد"
 }
@@ -183,29 +264,39 @@ build_miniapp() {
 
 write_env() {
   info "نوشتن فایل تنظیمات ربات..."
-  cat > bot/.env <<EOF
+  mkdir -p "${INSTALL_DIR}/bot"
+  cat > "${INSTALL_DIR}/bot/.env" <<EOF
 BOT_TOKEN=${BOT_TOKEN}
 WEBAPP_URL=${WEBAPP_URL}
 EOF
-  chmod 600 bot/.env
-  ok "bot/.env ساخته شد"
+  chmod 600 "${INSTALL_DIR}/bot/.env"
+  ok "bot/.env ساخته/به‌روز شد"
 }
 
 configure_firewall() {
-  info "تنظیم فایروال (UFW)..."
+  info "باز کردن پورت‌های مشترک وب (بدون بستن قوانین فعلی)..."
   ufw allow OpenSSH >/dev/null 2>&1 || true
   ufw allow 'Nginx Full' >/dev/null 2>&1 || true
   ufw allow 80/tcp >/dev/null 2>&1 || true
   ufw allow 443/tcp >/dev/null 2>&1 || true
-  ufw --force enable >/dev/null 2>&1 || true
-  ok "پورت‌های 80/443 باز شدند"
+  if ! ufw status 2>/dev/null | grep -qi 'Status: active'; then
+    ufw --force enable >/dev/null 2>&1 || true
+  fi
+  ok "فایروال برای 80/443 آماده است"
 }
 
-configure_nginx_http_only() {
-  info "پیکربندی موقت Nginx برای صدور SSL..."
+write_nginx_site() {
+  info "ایجاد/به‌روزرسانی فقط سایت Nginx مخصوص فضول‌یاب..."
   mkdir -p /var/www/certbot
 
-  cat > "/etc/nginx/sites-available/${APP_NAME}" <<EOF
+  # اگر قبلاً SSL گرفته شده، کانفیگ certbot را دست نمی‌زنیم؛ فقط مطمئن می‌شویم root درست است.
+  if [[ -f "${NGINX_AVAILABLE}" ]] && grep -q "ssl_certificate" "${NGINX_AVAILABLE}"; then
+    sed -i "s|root .*/miniapp/dist;|root ${INSTALL_DIR}/miniapp/dist;|g" "${NGINX_AVAILABLE}" || true
+    if ! grep -q "${INSTALL_DIR}/miniapp/dist" "${NGINX_AVAILABLE}"; then
+      warn "کانفیگ SSL موجود است؛ root مینی‌اپ را دستی چک کن: ${NGINX_AVAILABLE}"
+    fi
+  else
+    cat > "${NGINX_AVAILABLE}" <<EOF
 server {
     listen 80;
     listen [::]:80;
@@ -217,50 +308,54 @@ server {
 
     location / {
         root ${INSTALL_DIR}/miniapp/dist;
+        index index.html;
         try_files \$uri \$uri/ /index.html;
     }
 }
 EOF
+  fi
 
-  ln -sfn "/etc/nginx/sites-available/${APP_NAME}" "/etc/nginx/sites-enabled/${APP_NAME}"
+  ln -sfn "${NGINX_AVAILABLE}" "${NGINX_ENABLED}"
   rm -f /etc/nginx/sites-enabled/default
+
   nginx -t
-  systemctl enable nginx
-  systemctl restart nginx
-  ok "Nginx روی پورت 80 آماده است"
+  systemctl enable nginx >/dev/null 2>&1 || true
+  # reload به‌جای restart تا آسان‌کار و بقیه سایت‌ها قطع نشوند
+  systemctl reload nginx
+  ok "سایت Nginx فضول‌یاب آماده شد (سایت‌های دیگر دست‌نخورده ماندند)"
 }
 
 obtain_ssl() {
-  info "دریافت گواهی SSL از Let's Encrypt..."
+  info "دریافت/تمدید SSL فقط برای دامنه فضول‌یاب..."
   certbot --nginx \
+    --cert-name "${APP_NAME}-${DOMAIN}" \
     -d "${DOMAIN}" \
     --non-interactive \
     --agree-tos \
     -m "${EMAIL}" \
-    --redirect
+    --redirect \
+    --keep-until-expiring
 
   systemctl enable certbot.timer >/dev/null 2>&1 || true
-  ok "SSL فعال شد و تمدید خودکار تنظیم شد"
+  ok "SSL برای ${DOMAIN} فعال است"
 }
 
-harden_nginx_after_ssl() {
-  info "نهایی‌سازی کانفیگ Nginx برای مینی‌اپ..."
-  local conf="/etc/nginx/sites-available/${APP_NAME}"
+ensure_nginx_spa_root() {
+  local conf="${NGINX_AVAILABLE}"
+  [[ -f "${conf}" ]] || return 0
 
-  if [[ -f "${conf}" ]]; then
-    if ! grep -q "${INSTALL_DIR}/miniapp/dist" "${conf}"; then
-      sed -i "s|root /var/www/html;|root ${INSTALL_DIR}/miniapp/dist;|g" "${conf}" || true
-    fi
+  if ! grep -q "${INSTALL_DIR}/miniapp/dist" "${conf}"; then
+    sed -i "s|root /var/www/html;|root ${INSTALL_DIR}/miniapp/dist;|g" "${conf}" || true
+  fi
 
-    if ! grep -q "try_files \$uri \$uri/ /index.html;" "${conf}"; then
-      APP_NAME="${APP_NAME}" INSTALL_DIR="${INSTALL_DIR}" python3 - <<'PY'
+  if ! grep -q "try_files \$uri \$uri/ /index.html;" "${conf}"; then
+    APP_NAME="${APP_NAME}" INSTALL_DIR="${INSTALL_DIR}" python3 - <<'PY'
 from pathlib import Path
 import os
 
 path = Path(f"/etc/nginx/sites-available/{os.environ['APP_NAME']}")
 root = f"{os.environ['INSTALL_DIR']}/miniapp/dist"
 text = path.read_text()
-
 if "try_files $uri $uri/ /index.html;" not in text:
     old = "location / {\n"
     new = (
@@ -270,25 +365,57 @@ if "try_files $uri $uri/ /index.html;" not in text:
         "        try_files $uri $uri/ /index.html;\n"
     )
     if old in text:
-        text = text.replace(old, new, 1)
-        path.write_text(text)
+        path.write_text(text.replace(old, new, 1))
 PY
-    fi
   fi
 
   nginx -t
   systemctl reload nginx
-  ok "Nginx نهایی شد"
 }
 
-start_bot_service() {
-  info "اجرای دائمی ربات با PM2..."
-  cd "${INSTALL_DIR}"
-  pm2 delete fozolyab-bot >/dev/null 2>&1 || true
-  pm2 start ecosystem.config.cjs
-  pm2 save
-  pm2 startup systemd -u root --hp /root >/dev/null
-  ok "ربات با PM2 بالا آمد و روی ریبوت سرور هم اجرا می‌ماند"
+node_bin() {
+  command -v node
+}
+
+write_systemd_service() {
+  info "ثبت سرویس systemd جدا برای ربات فضول‌یاب..."
+  local node_path
+  node_path="$(node_bin)"
+
+  cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+[Unit]
+Description=Fozolyab Telegram Bot
+After=network.target
+# کنار سرویس‌هایی مثل assankar بدون وابستگی متقابل اجرا می‌شود
+
+[Service]
+Type=simple
+WorkingDirectory=${INSTALL_DIR}/bot
+EnvironmentFile=${INSTALL_DIR}/bot/.env
+ExecStart=${node_path} index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  systemctl daemon-reload
+  systemctl enable "${SERVICE_NAME}"
+  systemctl restart "${SERVICE_NAME}"
+  systemctl is-active --quiet "${SERVICE_NAME}"
+  ok "سرویس ${SERVICE_NAME} فعال است"
+}
+
+cleanup_legacy_pm2() {
+  if command -v pm2 >/dev/null 2>&1; then
+    if pm2 describe fozolyab-bot >/dev/null 2>&1; then
+      warn "نسخه قدیمی PM2 پیدا شد؛ به systemd منتقل می‌شود."
+      pm2 delete fozolyab-bot >/dev/null 2>&1 || true
+      pm2 save >/dev/null 2>&1 || true
+    fi
+  fi
 }
 
 print_summary() {
@@ -296,44 +423,40 @@ print_summary() {
   echo "========================================"
   echo -e "${GREEN}نصب فضول‌یاب کامل شد!${NC}"
   echo "========================================"
-  echo "مینی‌اپ:   ${WEBAPP_URL}"
-  echo "مسیر نصب: ${INSTALL_DIR}"
-  echo "وضعیت ربات: pm2 status"
-  echo "لاگ ربات:   pm2 logs fozolyab-bot"
+  echo "مینی‌اپ:     ${WEBAPP_URL}"
+  echo "مسیر نصب:   ${INSTALL_DIR}"
+  echo "سرویس ربات: systemctl status ${SERVICE_NAME}"
+  echo "لاگ ربات:   journalctl -u ${SERVICE_NAME} -f"
   echo
-  warn "در BotFather این کارها را انجام بده:"
-  echo "  1) /setmenubutton  → آدرس: ${WEBAPP_URL}"
-  echo "  2) یا از دکمه داخل /start استفاده کن"
+  if [[ -d /opt/assankar ]] || [[ -f /etc/nginx/sites-available/assankar ]]; then
+    ok "آسان‌کار دست‌نخورده مانده است (مسیر/سرویس/nginx جدا)."
+  fi
+  warn "در BotFather منوی بات را روی ${WEBAPP_URL} بگذار."
   echo
   echo "دستورات مفید:"
-  echo "  pm2 restart fozolyab-bot"
-  echo "  pm2 logs fozolyab-bot"
-  echo "  cd ${INSTALL_DIR} && git pull && sudo bash install.sh"
+  echo "  systemctl restart ${SERVICE_NAME}"
+  echo "  journalctl -u ${SERVICE_NAME} -f"
+  echo "  sudo bash ${INSTALL_DIR}/install.sh"
   echo
 }
 
 main() {
   require_root
   detect_os
+  detect_neighbors
   prompt_inputs
   install_system_packages
   install_node
-  install_pm2
-
-  # rsync ممکن است روی بعضی ایمیج‌ها نباشد
-  if ! command -v rsync >/dev/null 2>&1; then
-    apt-get install -y rsync
-  fi
-
   fetch_project
   install_app_deps
   build_miniapp
   write_env
   configure_firewall
-  configure_nginx_http_only
+  write_nginx_site
   obtain_ssl
-  harden_nginx_after_ssl
-  start_bot_service
+  ensure_nginx_spa_root
+  cleanup_legacy_pm2
+  write_systemd_service
   print_summary
 }
 
