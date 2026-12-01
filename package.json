@@ -1,0 +1,13 @@
+{
+  "name": "fozolyab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ربات تلگرام فضول‌یاب با مینی‌اپ React",
+  "scripts": {
+    "install:all": "npm install --prefix bot && npm install --prefix miniapp",
+    "dev:bot": "npm run dev --prefix bot",
+    "dev:miniapp": "npm run dev --prefix miniapp",
+    "build:miniapp": "npm run build --prefix miniapp",
+    "start:bot": "npm start --prefix bot"
+  }
+}
