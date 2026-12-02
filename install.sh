@@ -2,8 +2,8 @@
 set -euo pipefail
 
 #############################################
-# فضول‌یاب — نصب روی سرور
-# حالت پیشنهادی کنار آسان‌کار: همان دامنه + مسیر /fozolyab
+# Fozolyab — server installer
+# Preferred with AssanKar: same domain + /fozolyab path
 #############################################
 
 APP_NAME="fozolyab"
@@ -32,10 +32,23 @@ BOT_TOKEN="${BOT_TOKEN:-}"
 WEBAPP_URL="${WEBAPP_URL:-}"
 BASE_PATH="/"
 
-info() { echo -e "${CYAN}➜${NC} $*"; }
-ok() { echo -e "${GREEN}✔${NC} $*"; }
+info() { echo -e "${CYAN}->${NC} $*"; }
+ok() { echo -e "${GREEN}OK${NC} $*"; }
 warn() { echo -e "${YELLOW}!${NC} $*"; }
-err() { echo -e "${RED}✖${NC} $*" >&2; }
+err() { echo -e "${RED}ERR${NC} $*" >&2; }
+
+# Works with both "./install.sh" and "curl ... | bash"
+ask() {
+  local prompt="$1"
+  local __reply=""
+  if [[ -r /dev/tty ]]; then
+    # shellcheck disable=SC2162
+    read -r -p "${prompt}" __reply </dev/tty || true
+  else
+    read -r -p "${prompt}" __reply || true
+  fi
+  printf '%s' "${__reply}"
+}
 
 normalize_domain() {
   local value="${1:-}"
@@ -58,8 +71,8 @@ normalize_path() {
 
 require_root() {
   if [[ "${EUID}" -ne 0 ]]; then
-    err "این اسکریپت باید با دسترسی root اجرا شود."
-    echo "مثال: sudo bash install.sh"
+    err "Run this script as root."
+    echo "Example: sudo bash install.sh"
     exit 1
   fi
 }
@@ -70,14 +83,14 @@ detect_os() {
     . /etc/os-release
     OS_ID="${ID:-}"
   else
-    err "سیستم‌عامل پشتیبانی‌نشده است. فقط Ubuntu/Debian پشتیبانی می‌شود."
+    err "Unsupported OS. Ubuntu/Debian only."
     exit 1
   fi
 
   case "${OS_ID}" in
-    ubuntu|debian) ok "سیستم‌عامل: ${PRETTY_NAME:-$OS_ID}" ;;
+    ubuntu|debian) ok "OS: ${PRETTY_NAME:-$OS_ID}" ;;
     *)
-      err "فقط Ubuntu/Debian پشتیبانی می‌شود (فعلاً: ${OS_ID})."
+      err "Ubuntu/Debian only (got: ${OS_ID})."
       exit 1
       ;;
   esac
@@ -109,20 +122,20 @@ get_assankar_domain() {
 
 detect_neighbors() {
   echo
-  info "بررسی پروژه‌های موجود روی همین سرور..."
+  info "Checking other apps on this server..."
 
   if [[ -d /opt/assankar ]] || [[ -f "${ASSANKAR_NGINX}" ]] || systemctl list-unit-files 2>/dev/null | grep -q '^assankar\.service'; then
     HAS_ASSANKAR=1
     ASSANKAR_DOMAIN="$(get_assankar_domain || true)"
-    ok "آسان‌کار پیدا شد."
+    ok "AssanKar found."
     if [[ -n "${ASSANKAR_DOMAIN:-}" ]]; then
-      ok "دامنه آسان‌کار: ${ASSANKAR_DOMAIN}"
+      ok "AssanKar domain: ${ASSANKAR_DOMAIN}"
     fi
-    warn "اگر دامنه جدا نداری، فضول‌یاب روی مسیر همان دامنه نصب می‌شود:"
+    warn "No extra domain needed. Fozolyab can use this path:"
     echo "    https://${ASSANKAR_DOMAIN:-YOUR_DOMAIN}${PATH_PREFIX}/"
   else
     HAS_ASSANKAR=0
-    info "آسان‌کار پیدا نشد؛ نصب با دامنه مستقل."
+    info "AssanKar not found. Will install with a separate domain."
   fi
 }
 
@@ -159,16 +172,16 @@ prompt_inputs() {
 
   echo
   echo "========================================"
-  echo "   نصب فضول‌یاب"
+  echo "   Fozolyab installer"
   echo "========================================"
   echo
 
   if [[ "${HAS_ASSANKAR}" -eq 1 ]]; then
     if [[ -z "${DEPLOY_MODE}" ]]; then
-      echo "دامنه جدا نداری؟ گزینه ۱ را بزن:"
-      echo "  1) روی مسیر همان دامنه آسان‌کار  →  https://${ASSANKAR_DOMAIN:-domain}${PATH_PREFIX}/"
-      echo "  2) دامنه/ساب‌دامین جدا"
-      read -r -p "انتخاب [1]: " mode_input
+      echo "No spare domain? Choose option 1:"
+      echo "  1) Same AssanKar domain path  ->  https://${ASSANKAR_DOMAIN:-domain}${PATH_PREFIX}/"
+      echo "  2) Separate domain/subdomain"
+      mode_input="$(ask "Choice [1]: ")"
       case "${mode_input:-1}" in
         2) DEPLOY_MODE="domain" ;;
         *) DEPLOY_MODE="path" ;;
@@ -179,25 +192,24 @@ prompt_inputs() {
   fi
 
   if [[ -z "${BOT_TOKEN}" ]]; then
-    read -r -p "توکن ربات (BOT_TOKEN): " BOT_TOKEN
+    BOT_TOKEN="$(ask "Bot token (BOT_TOKEN): ")"
   else
-    read -r -p "توکن ربات موجود است. Enter برای حفظ / یا توکن جدید: " BOT_TOKEN_INPUT
+    BOT_TOKEN_INPUT="$(ask "Bot token exists. Press Enter to keep it, or paste a new one: ")"
     BOT_TOKEN="${BOT_TOKEN_INPUT:-$BOT_TOKEN}"
   fi
 
   if [[ -z "${BOT_TOKEN}" ]]; then
-    err "توکن ربات الزامی است."
+    err "BOT_TOKEN is required."
     exit 1
   fi
 
   if [[ "${DEPLOY_MODE}" == "path" ]]; then
     DOMAIN="$(normalize_domain "${DOMAIN:-${ASSANKAR_DOMAIN:-}}")"
     if [[ -z "${DOMAIN}" ]]; then
-      read -r -p "دامنه آسان‌کار (بدون https): " DOMAIN
-      DOMAIN="$(normalize_domain "${DOMAIN}")"
+      DOMAIN="$(normalize_domain "$(ask "AssanKar domain (no https): ")")")
     fi
     if [[ -z "${DOMAIN}" ]]; then
-      err "دامنه آسان‌کار پیدا نشد."
+      err "AssanKar domain not found."
       exit 1
     fi
 
@@ -205,8 +217,8 @@ prompt_inputs() {
     BASE_PATH="${PATH_PREFIX}/"
     WEBAPP_URL="https://${DOMAIN}${PATH_PREFIX}/"
     EMAIL="${EMAIL:-admin@${DOMAIN}}"
-    ok "حالت: مسیر مشترک روی دامنه آسان‌کار"
-    ok "آدرس مینی‌اپ: ${WEBAPP_URL}"
+    ok "Mode: shared path on AssanKar domain"
+    ok "Mini App URL: ${WEBAPP_URL}"
     return
   fi
 
@@ -215,40 +227,40 @@ prompt_inputs() {
   fi
 
   if [[ -z "${DOMAIN}" ]]; then
-    read -r -p "دامنه مینی‌اپ فضول‌یاب (بدون https): " DOMAIN
+    DOMAIN="$(normalize_domain "$(ask "Fozolyab domain (no https): ")")")
   else
-    read -r -p "دامنه مینی‌اپ فضول‌یاب [${DOMAIN}]: " DOMAIN_INPUT
+    DOMAIN_INPUT="$(ask "Fozolyab domain [${DOMAIN}]: ")"
     DOMAIN="$(normalize_domain "${DOMAIN_INPUT:-$DOMAIN}")"
   fi
 
   if [[ -z "${EMAIL}" ]]; then
-    read -r -p "ایمیل برای SSL: " EMAIL
+    EMAIL="$(ask "Email for SSL: ")"
   else
-    read -r -p "ایمیل برای SSL [${EMAIL}]: " EMAIL_INPUT
+    EMAIL_INPUT="$(ask "Email for SSL [${EMAIL}]: ")"
     EMAIL="${EMAIL_INPUT:-$EMAIL}"
   fi
 
   if [[ -z "${DOMAIN}" || -z "${EMAIL}" ]]; then
-    err "دامنه و ایمیل برای حالت دامنه جدا الزامی هستند."
+    err "Domain and email are required for separate-domain mode."
     exit 1
   fi
 
   local conflict
   if conflict="$(domain_already_used "${DOMAIN}")"; then
-    err "دامنه «${DOMAIN}» الان در سایت Nginx «${conflict}» استفاده می‌شود."
-    err "اگر دامنه جدا نداری، اسکریپت را دوباره اجرا کن و گزینه ۱ (مسیر /fozolyab) را بزن."
+    err "Domain '${DOMAIN}' is already used by Nginx site '${conflict}'."
+    err "If you have no spare domain, rerun and choose option 1 (/fozolyab path)."
     exit 1
   fi
 
   BASE_PATH="/"
   PATH_PREFIX=""
   WEBAPP_URL="https://${DOMAIN}"
-  ok "حالت: دامنه جدا"
-  ok "آدرس مینی‌اپ: ${WEBAPP_URL}"
+  ok "Mode: separate domain"
+  ok "Mini App URL: ${WEBAPP_URL}"
 }
 
 install_system_packages() {
-  info "نصب/به‌روزرسانی وابستگی‌های سیستم..."
+  info "Installing/updating system packages..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
   apt-get install -y \
@@ -263,7 +275,7 @@ install_system_packages() {
     python3-venv \
     certbot \
     python3-certbot-nginx
-  ok "پکیج‌های سیستم آماده است"
+  ok "System packages ready"
 }
 
 node_major_version() {
@@ -275,32 +287,32 @@ install_node() {
     local major
     major="$(node_major_version || echo 0)"
     if [[ "${major}" -ge "${NODE_MAJOR_MIN}" ]]; then
-      ok "از Node.js موجود استفاده می‌شود: $(node -v)"
+      ok "Using existing Node.js: $(node -v)"
       return
     fi
-    warn "Node.js فعلی قدیمی است ($(node -v)). نسخه ${NODE_MAJOR_MIN}+ لازم است."
+    warn "Node.js is too old ($(node -v)). Need ${NODE_MAJOR_MIN}+."
   fi
 
-  info "نصب Node.js ${NODE_MAJOR_MIN}.x..."
+  info "Installing Node.js ${NODE_MAJOR_MIN}.x..."
   curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR_MIN}.x" | bash -
   apt-get install -y nodejs
-  ok "Node.js نصب شد: $(node -v)"
+  ok "Node.js installed: $(node -v)"
 
   if ! command -v npm >/dev/null 2>&1; then
-    err "npm پیدا نشد."
+    err "npm not found."
     exit 1
   fi
 }
 
 fetch_project() {
-  info "آماده‌سازی سورس پروژه در ${INSTALL_DIR}..."
+  info "Preparing source in ${INSTALL_DIR}..."
   mkdir -p "$(dirname "${INSTALL_DIR}")"
 
   local script_dir
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
   if [[ -f "${script_dir}/bot/index.js" && -f "${script_dir}/miniapp/package.json" ]]; then
-    info "اجرا از داخل ریپو — همگام‌سازی به ${INSTALL_DIR}"
+    info "Running from repo — syncing to ${INSTALL_DIR}"
     mkdir -p "${INSTALL_DIR}"
     rsync -a --delete \
       --exclude '.git' \
@@ -312,39 +324,39 @@ fetch_project() {
       "${script_dir}/" "${INSTALL_DIR}/"
   else
     if [[ -d "${INSTALL_DIR}/.git" ]]; then
-      info "به‌روزرسانی ریپوی موجود..."
+      info "Updating existing repo..."
       git -C "${INSTALL_DIR}" fetch --all --prune
       git -C "${INSTALL_DIR}" reset --hard origin/main || git -C "${INSTALL_DIR}" reset --hard origin/master
     else
-      info "کلون از GitHub..."
+      info "Cloning from GitHub..."
       rm -rf "${INSTALL_DIR}"
       git clone "${REPO_URL}" "${INSTALL_DIR}"
     fi
   fi
 
   cd "${INSTALL_DIR}"
-  ok "سورس آماده است"
+  ok "Source ready"
 }
 
 install_app_deps() {
-  info "نصب وابستگی‌های ربات و مینی‌اپ..."
+  info "Installing bot and mini app dependencies..."
   npm install --prefix bot --omit=dev
   npm install --prefix miniapp
-  ok "npm install انجام شد"
+  ok "npm install done"
 }
 
 build_miniapp() {
-  info "بیلد مینی‌اپ با base=${BASE_PATH} ..."
+  info "Building mini app with base=${BASE_PATH} ..."
   VITE_BASE_PATH="${BASE_PATH}" npm run build --prefix miniapp
   if [[ ! -f miniapp/dist/index.html ]]; then
-    err "بیلد مینی‌اپ شکست خورد."
+    err "Mini app build failed."
     exit 1
   fi
-  ok "مینی‌اپ بیلد شد"
+  ok "Mini app built"
 }
 
 write_env() {
-  info "نوشتن فایل تنظیمات ربات..."
+  info "Writing bot env file..."
   mkdir -p "${INSTALL_DIR}/bot"
   cat > "${INSTALL_DIR}/bot/.env" <<EOF
 BOT_TOKEN=${BOT_TOKEN}
@@ -356,11 +368,11 @@ PATH_PREFIX=${PATH_PREFIX}
 EMAIL=${EMAIL}
 EOF
   chmod 600 "${INSTALL_DIR}/bot/.env"
-  ok "bot/.env ساخته/به‌روز شد"
+  ok "bot/.env saved"
 }
 
 configure_firewall() {
-  info "باز کردن پورت‌های مشترک وب..."
+  info "Opening shared web ports..."
   ufw allow OpenSSH >/dev/null 2>&1 || true
   ufw allow 'Nginx Full' >/dev/null 2>&1 || true
   ufw allow 80/tcp >/dev/null 2>&1 || true
@@ -368,7 +380,7 @@ configure_firewall() {
   if ! ufw status 2>/dev/null | grep -qi 'Status: active'; then
     ufw --force enable >/dev/null 2>&1 || true
   fi
-  ok "فایروال برای 80/443 آماده است"
+  ok "Firewall ready for 80/443"
 }
 
 disable_standalone_site() {
@@ -376,7 +388,7 @@ disable_standalone_site() {
 }
 
 write_path_nginx() {
-  info "اتصال فضول‌یاب به Nginx آسان‌کار روی مسیر ${PATH_PREFIX}/ ..."
+  info "Attaching Fozolyab to AssanKar Nginx at ${PATH_PREFIX}/ ..."
   mkdir -p /etc/nginx/snippets
 
   cat > "${NGINX_SNIPPET}" <<EOF
@@ -393,7 +405,7 @@ location ^~ ${PATH_PREFIX}/ {
 EOF
 
   if [[ ! -f "${ASSANKAR_NGINX}" ]]; then
-    err "کانفیگ Nginx آسان‌کار پیدا نشد: ${ASSANKAR_NGINX}"
+    err "AssanKar Nginx config not found: ${ASSANKAR_NGINX}"
     exit 1
   fi
 
@@ -408,7 +420,6 @@ include_line = f"    include {snippet};"
 text = nginx_file.read_text()
 
 if snippet in text or "snippets/fozolyab.conf" in text:
-    # refresh path if an older include exists
     pass
 else:
     def inject(match: re.Match[str]) -> str:
@@ -424,11 +435,11 @@ PY
   nginx -t
   systemctl enable nginx >/dev/null 2>&1 || true
   systemctl reload nginx
-  ok "مینی‌اپ روی https://${DOMAIN}${PATH_PREFIX}/ سرو می‌شود (SSL همان آسان‌کار)"
+  ok "Mini app served at https://${DOMAIN}${PATH_PREFIX}/ (reuses AssanKar SSL)"
 }
 
 write_domain_nginx() {
-  info "ایجاد سایت Nginx جدا برای فضول‌یاب..."
+  info "Creating separate Nginx site for Fozolyab..."
   mkdir -p /var/www/certbot
 
   if [[ -f "${NGINX_AVAILABLE}" ]] && grep -q "ssl_certificate" "${NGINX_AVAILABLE}"; then
@@ -458,11 +469,11 @@ EOF
   nginx -t
   systemctl enable nginx >/dev/null 2>&1 || true
   systemctl reload nginx
-  ok "سایت Nginx دامنه جدا آماده شد"
+  ok "Separate Nginx site ready"
 }
 
 obtain_ssl() {
-  info "دریافت/تمدید SSL برای دامنه فضول‌یاب..."
+  info "Requesting/renewing SSL for Fozolyab domain..."
   certbot --nginx \
     --cert-name "${APP_NAME}-${DOMAIN}" \
     -d "${DOMAIN}" \
@@ -472,7 +483,7 @@ obtain_ssl() {
     --redirect \
     --keep-until-expiring
   systemctl enable certbot.timer >/dev/null 2>&1 || true
-  ok "SSL برای ${DOMAIN} فعال است"
+  ok "SSL active for ${DOMAIN}"
 }
 
 ensure_nginx_spa_root() {
@@ -502,7 +513,7 @@ node_bin() {
 }
 
 write_systemd_service() {
-  info "ثبت سرویس systemd جدا برای ربات فضول‌یاب..."
+  info "Registering systemd service for Fozolyab bot..."
   local node_path
   node_path="$(node_bin)"
 
@@ -528,13 +539,13 @@ EOF
   systemctl enable "${SERVICE_NAME}"
   systemctl restart "${SERVICE_NAME}"
   systemctl is-active --quiet "${SERVICE_NAME}"
-  ok "سرویس ${SERVICE_NAME} فعال است"
+  ok "Service ${SERVICE_NAME} is active"
 }
 
 cleanup_legacy_pm2() {
   if command -v pm2 >/dev/null 2>&1; then
     if pm2 describe fozolyab-bot >/dev/null 2>&1; then
-      warn "نسخه قدیمی PM2 پیدا شد؛ به systemd منتقل می‌شود."
+      warn "Legacy PM2 process found; migrating to systemd."
       pm2 delete fozolyab-bot >/dev/null 2>&1 || true
       pm2 save >/dev/null 2>&1 || true
     fi
@@ -544,19 +555,19 @@ cleanup_legacy_pm2() {
 print_summary() {
   echo
   echo "========================================"
-  echo -e "${GREEN}نصب فضول‌یاب کامل شد!${NC}"
+  echo -e "${GREEN}Fozolyab install complete${NC}"
   echo "========================================"
-  echo "مینی‌اپ:     ${WEBAPP_URL}"
-  echo "حالت نصب:   ${DEPLOY_MODE}"
-  echo "مسیر نصب:   ${INSTALL_DIR}"
-  echo "سرویس ربات: systemctl status ${SERVICE_NAME}"
-  echo "لاگ ربات:   journalctl -u ${SERVICE_NAME} -f"
+  echo "Mini App:   ${WEBAPP_URL}"
+  echo "Mode:       ${DEPLOY_MODE}"
+  echo "Install:    ${INSTALL_DIR}"
+  echo "Bot status: systemctl status ${SERVICE_NAME}"
+  echo "Bot logs:   journalctl -u ${SERVICE_NAME} -f"
   echo
   if [[ "${DEPLOY_MODE}" == "path" ]]; then
-    ok "بدون دامنه جدید، روی دامنه آسان‌کار نصب شد."
-    warn "اگر بعداً آسان‌کار را آپدیت کردی و /fozolyab قطع شد، دوباره همین install.sh را بزن."
+    ok "Installed on AssanKar domain path (no new domain)."
+    warn "If AssanKar update breaks /fozolyab, rerun this installer."
   fi
-  warn "در BotFather منوی بات را دقیقاً روی این آدرس بگذار:"
+  warn "Set BotFather menu button exactly to:"
   echo "  ${WEBAPP_URL}"
   echo
 }
