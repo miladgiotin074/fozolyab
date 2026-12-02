@@ -6,16 +6,18 @@
 
 روی Ubuntu/Debian با دسترسی root:
 
+Recommended (avoids raw CDN cache):
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/miladgiotin074/fozolyab/main/install.sh | sudo bash
+git clone https://github.com/miladgiotin074/fozolyab.git /tmp/fozolyab
+cd /tmp/fozolyab
+sudo bash install.sh
 ```
 
-یا کلون و اجرا:
+One-liner (if raw looks old, use clone instead):
 
 ```bash
-git clone https://github.com/miladgiotin074/fozolyab.git
-cd fozolyab
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/miladgiotin074/fozolyab/main/install.sh | sudo bash
 ```
 
 اسکریپت به‌صورت خودکار این کارها را انجام می‌دهد:
