@@ -206,7 +206,8 @@ prompt_inputs() {
   if [[ "${DEPLOY_MODE}" == "path" ]]; then
     DOMAIN="$(normalize_domain "${DOMAIN:-${ASSANKAR_DOMAIN:-}}")"
     if [[ -z "${DOMAIN}" ]]; then
-      DOMAIN="$(normalize_domain "$(ask "AssanKar domain (no https): ")")")
+      DOMAIN_INPUT="$(ask "AssanKar domain without https: ")"
+      DOMAIN="$(normalize_domain "${DOMAIN_INPUT}")"
     fi
     if [[ -z "${DOMAIN}" ]]; then
       err "AssanKar domain not found."
@@ -227,7 +228,8 @@ prompt_inputs() {
   fi
 
   if [[ -z "${DOMAIN}" ]]; then
-    DOMAIN="$(normalize_domain "$(ask "Fozolyab domain (no https): ")")")
+    DOMAIN_INPUT="$(ask "Fozolyab domain without https: ")"
+    DOMAIN="$(normalize_domain "${DOMAIN_INPUT}")"
   else
     DOMAIN_INPUT="$(ask "Fozolyab domain [${DOMAIN}]: ")"
     DOMAIN="$(normalize_domain "${DOMAIN_INPUT:-$DOMAIN}")"
