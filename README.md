@@ -22,28 +22,29 @@ sudo bash install.sh
 
 - نصب Node.js (فقط اگر نبود)، Nginx، Certbot، Git
 - کلون/آپدیت پروژه در `/opt/fozolyab`
-- گرفتن دامنه جدا، ایمیل SSL و `BOT_TOKEN`
-- نصب وابستگی‌ها و بیلد مینی‌اپ
-- صدور گواهی SSL فقط برای دامنه فضول‌یاب
-- سرو مینی‌اپ روی HTTPS با سایت جدا در Nginx
-- اجرای دائمی ربات با `systemd` (حتی بعد از ریبوت)
+- اگر آسان‌کار باشد: نصب روی مسیر `/fozolyab` همان دامنه (بدون دامنه جدید)
+- گرفتن `BOT_TOKEN` و بیلد مینی‌اپ
+- اجرای دائمی ربات با `systemd`
 
-### نصب کنار آسان‌کار روی یک سرور
+### نصب کنار آسان‌کار بدون دامنه جدید
 
-اگر روی همین سرور پروژه [آسان‌کار](https://github.com/miladgiotin074/assankar) را داری، مشکلی نیست:
+اگر آسان‌کار روی سرور است و دامنه جدا نداری، گزینه پیش‌فرض نصب این است:
+
+`https://YOUR_ASSANKAR_DOMAIN/fozolyab/`
 
 | مورد | آسان‌کار | فضول‌یاب |
 |------|----------|----------|
 | مسیر | `/opt/assankar` | `/opt/fozolyab` |
-| Nginx | `sites-available/assankar` | `sites-available/fozolyab` |
+| وب | دامنه اصلی | **همان دامنه** + مسیر `/fozolyab/` |
+| Nginx | `sites-available/assankar` | `snippets/fozolyab.conf` |
 | سرویس | `assankar.service` | `fozolyab-bot.service` |
-| دامنه | دامنه اصلی‌ات | **ساب‌دامین جدا** مثل `fozol.example.com` |
+| SSL | گواهی آسان‌کار | همان SSL |
 
-فقط کافی است برای فضول‌یاب یک دامنه/ساب‌دامین جدا به IP همان سرور بدهی. اسکریپت دامنه تکراری را رد می‌کند و کانفیگ آسان‌کار را دست نمی‌زند.
+اگر دامنه/ساب‌دامین جدا هم داشته باشی، موقع نصب گزینه ۲ را بزن.
 
 ### پیش‌نیاز قبل از نصب
 
-1. یک دامنه جدا (مثلاً `fozol.example.com`) که A record آن به IP سرور اشاره کند
+1. آسان‌کار از قبل روی سرور بالا باشد **یا** یک دامنه جدا داشته باشی
 2. توکن ربات از [@BotFather](https://t.me/BotFather)
 3. پورت‌های `80` و `443` روی سرور باز باشند
 
@@ -52,7 +53,7 @@ sudo bash install.sh
 در BotFather منوی بات را روی آدرس مینی‌اپ تنظیم کن:
 
 ```text
-https://YOUR_DOMAIN
+https://YOUR_ASSANKAR_DOMAIN/fozolyab/
 ```
 
 دستورات مفید:
@@ -99,7 +100,7 @@ npm run dev
 
 ```env
 BOT_TOKEN=123456:ABC...
-WEBAPP_URL=https://your-domain.com
+WEBAPP_URL=https://your-domain.com/fozolyab/
 ```
 
 ## جریان کاربر

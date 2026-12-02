@@ -1,0 +1,10 @@
+# Served under the same AssanKar domain, e.g. https://example.com/fozolyab/
+location = /fozolyab {
+    return 301 /fozolyab/;
+}
+
+location ^~ /fozolyab/ {
+    alias /opt/fozolyab/miniapp/dist/;
+    index index.html;
+    try_files $uri $uri/ /fozolyab/index.html;
+}
